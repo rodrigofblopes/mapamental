@@ -158,15 +158,21 @@ function abaReembolso(b) {
   avisoReembolso(b, false);
   const rcb = recebidos();
   b.append(el('div', { class: 'kpis' }, kpi('A pedir', BRL(somaN(ab)), ab.length ? 'bad' : 'ok'), ...(rcb.length ? [kpi('Recebido por conta', '− ' + BRL(somaRec()), 'ok'), kpi('Falta receber', BRL(falta(ab)), falta(ab) ? 'bad' : 'ok')] : [kpi('Já recebi', BRL(somaN(rc)), 'ok')])));
+  // 01/12/2026: um botão só, no topo, para mandar o pedido de reembolso de tudo o que está a pedir (mais nova primeiro, com o recebido descontado)
+  if (ab.length) { const bP = el('button', { class: 'pri nEnviar', onclick: async () => { bP.disabled = true; try { await enviarPdf(aPedirMeu(), ''); } finally { bP.disabled = false; } } }, `📤 Mandar o pedido de reembolso em PDF (${BRL(falta(ab))})`),
+    bJ = el('button', { class: 'nEnviar', onclick: async () => { bJ.disabled = true; try { await enviarPdf(aPedirMeu(), '', true); } finally { bJ.disabled = false; } } }, '🖼️ Em imagens (JPG)');
+    b.append(el('div', { class: 'nRelat' }, bP, bJ)); }
+  const pa = rcb.length ? planoAbate(0) : null;
   b.append(el('div', { class: 'nRec' }, el('h4', {}, 'Recebido por conta' + (rcb.length ? ` (${rcb.length})` : '')),
     ...rcb.map((r) => el('div', { class: 'item nLinha' }, el('span', { class: 'nIc' }, '💵'), el('span', { style: 'flex:1' }, `${dmy(r.data)} · ${BRL(r.valor)}${r.obs ? ' · ' + r.obs : ''}`),
       el('button', { onclick: () => { if (!confirm(`Apagar o recebimento de ${BRL(r.valor)} de ${dmy(r.data)}?`)) return; NCFG.recebidos = rcb.filter((x) => x.id !== r.id); salvarCfg(); showSec('notas'); } }, 'Apagar'))),
-    el('button', { class: 'pri', onclick: () => formAbater() }, '💵 Recebi um valor: abater das mais antigas')));
+    pa && pa.quita.length ? el('button', { class: 'pri', onclick: (ev) => abaterRecebidos(ev.currentTarget) }, `✅ Abater os ${BRL(somaRec())} das mais antigas: quita ${pa.quita.length} nota(s) de ${ddmm(pa.quita[0].data)} a ${ddmm(pa.quita[pa.quita.length - 1].data)}`) : null,
+    el('button', { class: pa && pa.quita.length ? '' : 'pri', onclick: () => formAbater() }, '💵 Recebi um valor: abater das mais antigas')));
   const grupo = (titulo, lista, acoes) => {
     b.append(el('h4', {}, `${titulo} (${lista.length})`)); if (!lista.length) { b.append(el('div', { class: 'empty' }, 'Nada aqui.')); return; }
     const chave = (n) => `${n.empresa || 'Sem empresa'} · ${obraDe(n)}`;
     [...new Set(lista.map(chave))].sort().forEach((e) => {
-      const g = lista.filter((n) => chave(n) === e).sort((x, y) => x.data.localeCompare(y.data)), sel = new Set(g.map((n) => n.id)), tot = el('b', {}, BRL(somaN(g)));
+      const g = lista.filter((n) => chave(n) === e).sort(maisNova), sel = new Set(g.map((n) => n.id)), tot = el('b', {}, BRL(somaN(g)));
       const marca = (n) => el('input', { type: 'checkbox', checked: true, 'aria-label': 'Incluir', onchange: (ev) => { ev.target.checked ? sel.add(n.id) : sel.delete(n.id); tot.textContent = BRL(somaN(g.filter((x) => sel.has(x.id)))); } });
       const pegar = () => { const x = g.filter((n) => sel.has(n.id)); if (!x.length) toast('Marque pelo menos uma nota'); return x; };
       b.append(el('div', { class: 'nGrupo' }, el('div', { class: 'nGrupoT' }, el('span', {}, e), tot), ...g.map((n) => linhaNota(n, marca(n))), el('div', { class: 'nAcoes' }, ...acoes.map(([txt, fn, pri]) => { const bt = el('button', { class: pri ? 'pri' : '', onclick: async () => { const x = pegar(); if (!x.length) return; bt.disabled = true; try { await fn(x, e); } finally { bt.disabled = false; } } }, txt); return bt; }))));
@@ -187,6 +193,17 @@ async function marcar(l, campo, val) {
 // O recebido por conta que já existia entra junto no abatimento.
 const aPedirMeu = () => todasNotas().filter((n) => n.pagoPor === 'meu' && !n.pendente && situacao(n) === 'pedir').sort((x, y) => (x.data || '').localeCompare(y.data || '') || x.criado - y.criado);
 const r2 = (v) => Math.round(v * 100) / 100;
+const maisNova = (x, y) => (y.data || '').localeCompare(x.data || '') || (y.criado || 0) - (x.criado || 0);   // listas e PDF: da mais recente à mais antiga
+// Recebido por conta já lançado (o jeito antigo só descontava do total): abate das notas mais antigas, como o "Recebi um valor"
+async function abaterRecebidos(bt) {
+  const p = planoAbate(0), total = somaRec(), quando = recebidos().reduce((a, r) => (r.data > a ? r.data : a), '') || hojeIso();
+  if (!p.quita.length || !confirm(`Quitar ${p.quita.length} nota(s) mais antiga(s), ${BRL(somaN(p.quita))}, com os ${BRL(total)} recebidos por conta?\nElas passam para "Já recebi" em ${dmy(quando)}.`)) return;
+  bt.disabled = true; bt.textContent = 'Abatendo…'; let ok = 0;
+  for (const n of p.quita) { try { await salvarNota({ ...n, recebidoEm: quando }); ok++; } catch (e) { toast('Não salvou: ' + e.message); break; } }
+  const sobra = r2(total - somaN(p.quita.slice(0, ok)));
+  NCFG.recebidos = sobra > 0.004 ? [{ id: novoId(), data: quando, valor: sobra, obs: `Sobra dos ${BRL(total)} recebidos por conta` }] : [];
+  await salvarCfg(); toast(`${ok} nota(s) quitada(s)` + (sobra > 0.004 ? ` · sobra ${BRL(sobra)} para a próxima` : '')); showSec('notas');
+}
 function planoAbate(valor) {
   const ab = aPedirMeu(), quita = []; let sobra = r2(valor + somaRec());
   for (const n of ab) { if (sobra + 0.004 < (+n.valor || 0)) break; quita.push(n); sobra = r2(sobra - (+n.valor || 0)); }   // para na primeira que não cabe: não pula para as novas
@@ -226,7 +243,7 @@ function formAbater() {
     if (!modo || !ficam.length) return fechar();
     b.textContent = modo === 'jpg' ? 'Montando as imagens…' : 'Montando o PDF…'; let arqs;
     const sub = `Recebi ${BRL(valor)} em ${dmy(quando)}, abatido das notas mais antigas  ·  ${ficam.length} nota${ficam.length > 1 ? 's' : ''} em aberto`;
-    try { arqs = await pdfNotas({ titulo: 'Pedido de reembolso', sub, secoes: [{ nome: 'Paguei do meu bolso (em aberto)', tipo: 'meu', notas: ficam }], arquivo: `reembolso-${hojeIso()}.pdf`, jpg: modo === 'jpg', abate: recebidos() }); }
+    try { arqs = await pdfNotas({ titulo: 'Pedido de reembolso', sub, secoes: [{ nome: 'Paguei do meu bolso (em aberto)', tipo: 'meu', notas: [...ficam].sort(maisNova) }], arquivo: `reembolso-${hojeIso()}.pdf`, jpg: modo === 'jpg', abate: recebidos() }); }
     catch (e) { toast('Não consegui montar: ' + e.message); return fechar(); }
     const resto = r2(Math.max(0, somaN(ficam) - somaRec()));
     const texto = `Reembolso: recebi ${BRL(valor)} em ${dmy(quando)}, abatido das notas mais antigas` + (ok ? ` (${ok} quitada${ok > 1 ? 's' : ''})` : '') + `. Falta ${BRL(resto)} (${ficam.length} nota${ficam.length > 1 ? 's' : ''}, segue o PDF).`;
@@ -302,10 +319,23 @@ const pdfReembolso = (l, e) => pdfNotas({ titulo: 'Pedido de reembolso', sub: [e
 // O celular só abre o WhatsApp (navigator.share) logo depois de um toque. Montar o PDF e baixar as fotos demora: quando termina,
 // o toque "venceu" e o envio era recusado, virando download (01/12/2026). Agora, nesse caso, aparece um botão para tocar e enviar.
 async function compartilhar(arqs, texto) {
-  if (!(navigator.canShare && navigator.canShare({ files: arqs }))) { arqs.forEach((a) => baixar(a, a.name)); return 'baixou'; }
+  if (!(navigator.canShare && navigator.canShare({ files: arqs }))) { arqs.forEach((a) => baixar(a, a.name)); avisoBaixado(arqs, texto); return 'baixou'; }
   if (navigator.userActivation && !navigator.userActivation.isActive) return tocarParaEnviar(arqs, texto);
   try { await navigator.share({ files: arqs, text: texto }); return 'foi'; }
   catch (x) { if (x.name === 'AbortError') return 'cancelou'; return tocarParaEnviar(arqs, texto); }
+}
+// No computador o navegador não entrega arquivo ao WhatsApp: o PDF vai para Downloads e esta janela diz onde está,
+// copia a mensagem e abre o WhatsApp Web para anexar (01/12/2026; antes só baixava, sem avisar nada).
+function avisoBaixado(arqs, texto) {
+  const fundo = el('div', { class: 'nFundo nEnvFundo' }), cx = el('div', { class: 'nCaixa nEnvCx', role: 'dialog', 'aria-label': 'Arquivo baixado' }); fundo.append(cx); document.body.append(fundo);
+  const fecha = () => fundo.remove();
+  const copia = async () => { try { await navigator.clipboard.writeText(texto); toast('Mensagem copiada: cole no WhatsApp'); } catch { prompt('Copie a mensagem:', texto); } };
+  cx.append(el('h3', {}, `⬇️ ${arqs.length > 1 ? 'Arquivos baixados' : 'PDF baixado'}`),
+    el('small', { class: 'nEnvTxt' }, `Está na pasta Downloads: ${arqs.map((a) => a.name).join(' · ')}`),
+    el('small', { class: 'nEnvTxt' }, 'Neste computador o navegador não manda o arquivo direto para o WhatsApp. Abra o WhatsApp, toque no clipe 📎 > Documento e escolha o arquivo. No celular, o botão abre o WhatsApp direto.'),
+    el('small', { class: 'nEnvTxt' }, texto),
+    el('div', { class: 'nAbBotoes' }, el('button', { class: 'pri', onclick: () => { copia(); window.open('https://web.whatsapp.com/', '_blank', 'noopener'); } }, '💬 Copiar a mensagem e abrir o WhatsApp Web'),
+      el('button', { onclick: copia }, '📋 Só copiar a mensagem'), el('button', { onclick: () => arqs.forEach((a) => baixar(a, a.name)) }, '⬇️ Baixar de novo'), el('button', { onclick: fecha }, 'Fechar')));
 }
 function tocarParaEnviar(arqs, texto) {
   return new Promise((fim) => {
@@ -329,10 +359,10 @@ async function enviarRelatorio(l, quem, bt, jpg) {
   } catch (e) { toast('Não consegui montar o PDF: ' + e.message); } finally { bt.disabled = false; bt.textContent = t0; }
 }
 async function enviarPdf(l, e, jpg) {
-  toast(jpg ? 'Preparando as imagens…' : 'Preparando o PDF…'); let arqs;
+  toast(jpg ? 'Preparando as imagens…' : 'Preparando o PDF…'); let arqs; l = [...l].sort(maisNova);
   const abate = l.some((n) => situacao(n) === 'pedir') ? recebidos() : [], resto = Math.max(0, somaN(l) - somaN(abate));
   try { arqs = await pdfNotas({ titulo: 'Pedido de reembolso', sub: [e, dmy(hojeIso()), `${l.length} nota${l.length > 1 ? 's' : ''}`].filter(Boolean).join('  ·  '), secoes: [{ nome: 'Paguei do meu bolso', tipo: 'meu', notas: l }], arquivo: `reembolso-${hojeIso()}.pdf`, jpg, abate }); } catch (x) { return toast('Não consegui montar: ' + x.message); }
-  const r = await compartilhar(arqs, `Reembolso: ${BRL(somaN(l))} (${l.length} nota${l.length > 1 ? 's' : ''})` + (abate.length ? ` · já recebido por conta ${BRL(somaN(abate))} · falta ${BRL(resto)}` : '')); if (r === 'baixou') toast('Arquivo baixado. Envie pelo WhatsApp.');
+  await compartilhar(arqs, `Reembolso: ${BRL(somaN(l))} (${l.length} nota${l.length > 1 ? 's' : ''})` + (abate.length ? ` · já recebido por conta ${BRL(somaN(abate))} · falta ${BRL(resto)}` : ''));
 }
 function novoNaLista(k) { const v = (prompt('Nome:') || '').trim(); if (!v || NCFG[k].includes(v)) return null; NCFG[k] = [...NCFG[k], v]; if (CAN_EDIT) salvarCfg(); if (!$('nForm')) showSec('notas'); return v; }
 const baixar = (blob, nome) => { const a = el('a', { href: URL.createObjectURL(blob), download: nome }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
