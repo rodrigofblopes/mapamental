@@ -299,9 +299,22 @@ async function pdfNotas({ titulo, sub, secoes, arquivo, jpg, abate }) {
   return [new File([await montarPdf(pags)], arquivo, { type: 'application/pdf' }), ...anexos];
 }
 const pdfReembolso = (l, e) => pdfNotas({ titulo: 'Pedido de reembolso', sub: [e !== 'Sem empresa' && e, dmy(hojeIso()), `${l.length} nota${l.length > 1 ? 's' : ''}`].filter(Boolean).join('  ·  '), secoes: [{ nome: 'Paguei do meu bolso', tipo: 'meu', notas: l }], arquivo: `reembolso-${hojeIso()}.pdf` });
+// O celular só abre o WhatsApp (navigator.share) logo depois de um toque. Montar o PDF e baixar as fotos demora: quando termina,
+// o toque "venceu" e o envio era recusado, virando download (01/12/2026). Agora, nesse caso, aparece um botão para tocar e enviar.
 async function compartilhar(arqs, texto) {
-  if (navigator.canShare && navigator.canShare({ files: arqs })) { try { await navigator.share({ files: arqs, text: texto }); return 'foi'; } catch (x) { if (x.name === 'AbortError') return 'cancelou'; } }
-  arqs.forEach((a) => baixar(a, a.name)); return 'baixou';
+  if (!(navigator.canShare && navigator.canShare({ files: arqs }))) { arqs.forEach((a) => baixar(a, a.name)); return 'baixou'; }
+  if (navigator.userActivation && !navigator.userActivation.isActive) return tocarParaEnviar(arqs, texto);
+  try { await navigator.share({ files: arqs, text: texto }); return 'foi'; }
+  catch (x) { if (x.name === 'AbortError') return 'cancelou'; return tocarParaEnviar(arqs, texto); }
+}
+function tocarParaEnviar(arqs, texto) {
+  return new Promise((fim) => {
+    const fundo = el('div', { class: 'nFundo nEnvFundo' }), cx = el('div', { class: 'nCaixa nEnvCx', role: 'dialog', 'aria-label': 'Enviar' }); fundo.append(cx); document.body.append(fundo);
+    const sai = (r) => { fundo.remove(); fim(r); };
+    const env = el('button', { class: 'pri nEnviar', onclick: async () => { try { await navigator.share({ files: arqs, text: texto }); sai('foi'); } catch (x) { if (x.name === 'AbortError') return; toast('O celular não deixou enviar: baixei o arquivo'); arqs.forEach((a) => baixar(a, a.name)); sai('baixou'); } } }, '📤 Enviar no WhatsApp');
+    cx.append(el('h3', {}, '✅ Pronto para enviar'), el('small', { class: 'nEnvTxt' }, texto), el('small', { class: 'nEnvTxt' }, arqs.map((a) => a.name).join(' · ')),
+      el('div', { class: 'nAbBotoes' }, env, el('button', { onclick: () => { arqs.forEach((a) => baixar(a, a.name)); sai('baixou'); } }, '⬇️ Baixar'), el('button', { onclick: () => sai('cancelou') }, 'Fechar')));
+  });
 }
 async function enviarRelatorio(l, quem, bt, jpg) {
   const ord = (z) => [...z].sort((a, b) => (a.data || '').localeCompare(b.data || '') || a.criado - b.criado), obras = [...new Set(l.map(obraDe))].sort((a, b) => NCFG.centros.indexOf(a) - NCFG.centros.indexOf(b)), varias = obras.length > 1;
