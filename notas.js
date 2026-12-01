@@ -161,8 +161,7 @@ function abaReembolso(b) {
   b.append(el('div', { class: 'nRec' }, el('h4', {}, 'Recebido por conta' + (rcb.length ? ` (${rcb.length})` : '')),
     ...rcb.map((r) => el('div', { class: 'item nLinha' }, el('span', { class: 'nIc' }, '💵'), el('span', { style: 'flex:1' }, `${dmy(r.data)} · ${BRL(r.valor)}${r.obs ? ' · ' + r.obs : ''}`),
       el('button', { onclick: () => { if (!confirm(`Apagar o recebimento de ${BRL(r.valor)} de ${dmy(r.data)}?`)) return; NCFG.recebidos = rcb.filter((x) => x.id !== r.id); salvarCfg(); showSec('notas'); } }, 'Apagar'))),
-    el('button', { onclick: () => { const v = parseFloat(String(prompt('Quanto recebeu (R$)? Abate do total a pedir, sem quitar notas certas.') || '').replace(/\./g, '').replace(',', '.')); if (!(v > 0)) return;
-      const obs = (prompt('Observação (opcional): quem pagou, como…') || '').trim(); NCFG.recebidos = [...rcb, { id: novoId(), data: hojeIso(), valor: Math.round(v * 100) / 100, obs }]; salvarCfg(); showSec('notas'); } }, '＋ Recebi um valor por conta')));
+    el('button', { class: 'pri', onclick: () => formAbater() }, '💵 Recebi um valor: abater das mais antigas')));
   const grupo = (titulo, lista, acoes) => {
     b.append(el('h4', {}, `${titulo} (${lista.length})`)); if (!lista.length) { b.append(el('div', { class: 'empty' }, 'Nada aqui.')); return; }
     const chave = (n) => `${n.empresa || 'Sem empresa'} · ${obraDe(n)}`;
@@ -182,6 +181,63 @@ async function marcar(l, campo, val) {
   // tudo quitado: o recebido por conta já está dentro, some
   if (campo === 'recebidoEm' && v && recebidos().length && !todasNotas().some((n) => n.pagoPor === 'meu' && !n.pendente && situacao(n) === 'pedir')) { NCFG.recebidos = []; salvarCfg(); }
   if (ok) toast(ok === 1 ? '1 nota atualizada' : ok + ' notas atualizadas'); showSec('notas');
+}
+// Recebi um valor (01/12/2026): abate das notas mais antigas do meu bolso. A nota que o valor cobre inteira vira "Já recebi";
+// a sobra fica como recebido por conta e desconta da próxima. As mais novas continuam "A pedir" e vão no PDF para o WhatsApp.
+// O recebido por conta que já existia entra junto no abatimento.
+const aPedirMeu = () => todasNotas().filter((n) => n.pagoPor === 'meu' && !n.pendente && situacao(n) === 'pedir').sort((x, y) => (x.data || '').localeCompare(y.data || '') || x.criado - y.criado);
+const r2 = (v) => Math.round(v * 100) / 100;
+function planoAbate(valor) {
+  const ab = aPedirMeu(), quita = []; let sobra = r2(valor + somaRec());
+  for (const n of ab) { if (sobra + 0.004 < (+n.valor || 0)) break; quita.push(n); sobra = r2(sobra - (+n.valor || 0)); }   // para na primeira que não cabe: não pula para as novas
+  return { quita, ficam: ab.slice(quita.length), sobra };
+}
+function formAbater() {
+  const fundo = el('div', { id: 'nAbate', class: 'nFundo' }), cx = el('div', { class: 'nCaixa', role: 'dialog', 'aria-label': 'Recebi um valor' }); fundo.append(cx); document.body.append(fundo);
+  const fechar = () => { fundo.remove(); removeEventListener('keydown', esc); showSec('notas'); }, esc = (e) => { if (e.key === 'Escape') fechar(); }; addEventListener('keydown', esc);
+  let valor = 0, quando = hojeIso(), obs = '';
+  const vI = el('input', { inputmode: 'decimal', placeholder: 'Ex.: 1.500,00', oninput: (e) => { valor = lerValor(e.target.value) || 0; pinta(); } });
+  const dI = el('input', { type: 'date', value: quando, oninput: (e) => { quando = e.target.value || hojeIso(); pinta(); } });
+  const oI = el('input', { placeholder: 'Opcional: Pix do Neto, transferência…', oninput: (e) => { obs = e.target.value; } });
+  const prev = el('div', { class: 'nAbPrev' }), rodape = el('div', { class: 'nAbBotoes' });
+  const linha = (n, q) => el('div', { class: 'nAbL' + (q ? ' q' : '') }, el('span', {}, `${q ? '✅' : '🧾'} ${ddmm(n.data)} · ${n.desc || n.fornecedor || 'Nota'}`), el('b', {}, BRL(n.valor)));
+  const lista = (l, q) => [...l.slice(0, 6).map((n) => linha(n, q)), l.length > 6 ? el('small', {}, `+ ${l.length - 6} nota(s)`) : null];
+  const bt = (txt, modo, pri) => el('button', { class: pri ? 'pri' : '', onclick: (e) => aplicar(modo, e.currentTarget) }, txt);
+  function pinta() {
+    const ab = aPedirMeu();
+    if (!(valor > 0)) { prev.replaceChildren(el('small', {}, `A pedir hoje: ${ab.length} nota(s), ${BRL(falta(ab))}. Digite quanto recebeu e eu abato das mais antigas.`)); rodape.replaceChildren(); return; }
+    const p = planoAbate(valor), prox = p.ficam[0], faltaFim = r2(Math.max(0, somaN(p.ficam) - p.sobra));
+    prev.replaceChildren(
+      somaRec() ? el('small', {}, `Somei ${BRL(somaRec())} que já estava recebido por conta: abato ${BRL(valor + somaRec())}.`) : null,
+      el('h4', {}, p.quita.length ? `Quita ${p.quita.length} nota(s) mais antiga(s): ${BRL(somaN(p.quita))}` : 'Não cobre a nota mais antiga inteira'), ...lista(p.quita, true),
+      p.sobra > 0 && prox ? el('small', { class: 'nAbSobra' }, `Sobram ${BRL(p.sobra)}: abatem da próxima (${ddmm(prox.data)}, ${BRL(prox.valor)}), que fica faltando ${BRL(r2(prox.valor - p.sobra))}.`) : null,
+      p.ficam.length ? el('h4', {}, `Ficam a pedir: ${p.ficam.length} nota(s) · falta ${BRL(faltaFim)}`) : el('h4', {}, p.sobra > 0 ? `Tudo quitado e ainda sobram ${BRL(p.sobra)} (ficam guardados como recebido por conta).` : 'Tudo quitado.'),
+      ...lista(p.ficam, false));
+    rodape.replaceChildren(...(p.ficam.length ? [bt('📤 Abater e montar o PDF do que falta', 'pdf', 1), bt('🖼️ Abater e montar em JPG', 'jpg'), bt('Só abater', '')] : [bt('✅ Abater', '', 1)]));
+  }
+  async function aplicar(modo, b) {
+    const p = planoAbate(valor), recAntes = somaRec(); rodape.querySelectorAll('button').forEach((x) => { x.disabled = true; }); b.textContent = 'Abatendo…';
+    let ok = 0; for (const n of p.quita) { try { await salvarNota({ ...n, recebidoEm: quando }); ok++; } catch (e) { toast('Não salvou: ' + e.message); break; } }
+    // se parou no meio, a sobra cresce: nada do que recebeu se perde
+    const sobra = r2(valor + recAntes - somaN(p.quita.slice(0, ok)));
+    NCFG.recebidos = sobra > 0.004 ? [{ id: novoId(), data: quando, valor: sobra, obs: `Sobra dos ${BRL(valor)} recebidos em ${dmy(quando)}${obs.trim() ? ' · ' + obs.trim() : ''}` }] : [];
+    await salvarCfg(); toast(ok ? `${ok} nota(s) quitada(s)` : 'Valor guardado como recebido por conta');
+    const ficam = aPedirMeu();
+    if (!modo || !ficam.length) return fechar();
+    b.textContent = modo === 'jpg' ? 'Montando as imagens…' : 'Montando o PDF…'; let arqs;
+    const sub = `Recebi ${BRL(valor)} em ${dmy(quando)}, abatido das notas mais antigas  ·  ${ficam.length} nota${ficam.length > 1 ? 's' : ''} em aberto`;
+    try { arqs = await pdfNotas({ titulo: 'Pedido de reembolso', sub, secoes: [{ nome: 'Paguei do meu bolso (em aberto)', tipo: 'meu', notas: ficam }], arquivo: `reembolso-${hojeIso()}.pdf`, jpg: modo === 'jpg', abate: recebidos() }); }
+    catch (e) { toast('Não consegui montar: ' + e.message); return fechar(); }
+    const resto = r2(Math.max(0, somaN(ficam) - somaRec()));
+    const texto = `Reembolso: recebi ${BRL(valor)} em ${dmy(quando)}, abatido das notas mais antigas` + (ok ? ` (${ok} quitada${ok > 1 ? 's' : ''})` : '') + `. Falta ${BRL(resto)} (${ficam.length} nota${ficam.length > 1 ? 's' : ''}, segue o PDF).`;
+    // o celular só abre o WhatsApp num toque novo: por isso o envio fica num botão
+    prev.replaceChildren(el('h4', {}, '✅ Abatido.'), el('small', {}, texto));
+    const env = el('button', { class: 'pri nEnviar', onclick: async () => { const r = await compartilhar(arqs, texto); if (r === 'baixou') toast('Arquivo baixado. Envie pelo WhatsApp.'); if (r !== 'cancelou') fechar(); } }, '📤 Enviar no WhatsApp');
+    rodape.replaceChildren(env, el('button', { onclick: fechar }, 'Fechar'));
+  }
+  cx.append(el('div', { class: 'nCab' }, el('h3', {}, '💵 Recebi um valor'), el('button', { onclick: fechar, 'aria-label': 'Fechar' }, '✕')),
+    el('div', { class: 'nCampos' }, el('label', {}, el('span', {}, 'Quanto recebi (R$)'), vI), el('label', {}, el('span', {}, 'Quando'), dI), el('label', { class: 'nLargo' }, el('span', {}, 'Observação'), oI)), prev, rodape);
+  pinta(); setTimeout(() => vI.focus(), 30);
 }
 // PDF do reembolso: a lista na primeira página e as notas em seguida (cada página é desenhada e vira uma imagem do PDF)
 const PW = 1240, PH = 1754;
