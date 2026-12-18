@@ -168,7 +168,8 @@ function abaReembolso(b) {
       el('button', { onclick: () => { if (!confirm(`Apagar o recebimento de ${BRL(r.valor)} de ${dmy(r.data)}?`)) return; NCFG.recebidos = rcb.filter((x) => x.id !== r.id); salvarCfg(); showSec('notas'); } }, 'Apagar'))),
     pa && pa.quita.length ? el('button', { class: 'pri', onclick: (ev) => abaterRecebidos(ev.currentTarget) }, `✅ Abater os ${BRL(somaRec())} das mais antigas: quita ${pa.quita.length} nota(s) de ${ddmm(pa.quita[0].data)} a ${ddmm(pa.quita[pa.quita.length - 1].data)}`) : null,
     el('button', { class: pa && pa.quita.length ? '' : 'pri', onclick: () => formAbater() }, '💵 Recebi um valor: abater das mais antigas'),
-    todasNotas().some((n) => !n.pendente && n.data && n.data < '2026-12-14') ? el('button', { onclick: (ev) => fecharPagas(ev.currentTarget) }, '📦 Notas pagas: baixar para o Visão e apagar daqui') : null));
+    todasNotas().some((n) => !n.pendente && n.data && n.data < '2026-12-14') ? el('button', { onclick: (ev) => fecharPagas(ev.currentTarget) }, '📦 Notas pagas: baixar para o Visão e apagar daqui') : null,
+    PAGAS_PRONTAS ? el('button', { class: 'pri', style: 'background:#b3261e;color:#fff', onclick: (ev) => apagarPagas(ev.currentTarget) }, `🗑️ Apagar as ${PAGAS_PRONTAS.l.length} notas agora (antes de ${dmy(PAGAS_PRONTAS.corte)}; o arquivo já foi baixado)`) : null));
   const grupo = (titulo, lista, acoes) => {
     b.append(el('h4', {}, `${titulo} (${lista.length})`)); if (!lista.length) { b.append(el('div', { class: 'empty' }, 'Nada aqui.')); return; }
     const chave = (n) => `${n.empresa || 'Sem empresa'} · ${obraDe(n)}`;
@@ -190,6 +191,14 @@ function abaReembolso(b) {
    controle; enviar as pagas para a aba Notas do Visão"). Primeiro baixa UM arquivo com as notas e as fotos (o Visão importa pela
    pasta da obra), e só depois de baixado pergunta se apaga. Sem o arquivo baixado, nada é apagado. */
 const b64 = (blob) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => no(r.error); r.readAsDataURL(blob); });
+let PAGAS_PRONTAS = null;
+async function apagarPagas(bt) {
+  const { l, corte } = PAGAS_PRONTAS; bt.disabled = true; let ok = 0;
+  for (const n of l) { bt.textContent = `Apagando… ${ok + 1}/${l.length}`; try { await nApi('DELETE', '?id=' + encodeURIComponent(n.id)); NOTAS = NOTAS.filter((x) => x.id !== n.id); ok++; } catch (e) { toast('Parou: ' + e.message); break; } }
+  if (ok === l.length && recebidos().length) { NCFG.recebidos = []; await salvarCfg(); }
+  PAGAS_PRONTAS = null;
+  toast(`${ok} nota(s) apagada(s). Ficam só as de ${dmy(corte)} em diante.`); showSec('notas');
+}
 async function fecharPagas(bt) {
   const r = prompt('Notas com data ANTES de (dd/mm/aaaa) vão para o Visão e saem daqui:', '14/12/2026'); if (r == null) return;
   const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(r.trim()); if (!m) { toast('Data inválida. Use dd/mm/aaaa'); return; }
@@ -209,12 +218,10 @@ async function fecharPagas(bt) {
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(arq)], { type: 'application/json' }));
     a.download = `notas-pagas-ate-${corte}.json`; document.body.append(a); a.click(); a.remove();
     bt.textContent = txt; bt.disabled = false;
-    await new Promise((ok) => setTimeout(ok, 1200));
-    if (!confirm(`Arquivo "notas-pagas-ate-${corte}.json" baixado (${l.length} notas, ${Object.keys(fotos).length} fotos).\nConfira que ele está nos Downloads.\n\nApagar agora as ${l.length} notas daqui? Não dá para desfazer aqui; o arquivo guarda tudo.`)) { toast('Nada apagado. O arquivo ficou baixado.'); return; }
-    bt.disabled = true; let ok = 0;
-    for (const n of l) { bt.textContent = `Apagando… ${ok + 1}/${l.length}`; try { await nApi('DELETE', '?id=' + encodeURIComponent(n.id)); NOTAS = NOTAS.filter((x) => x.id !== n.id); ok++; } catch (e) { toast('Parou: ' + e.message); break; } }
-    if (ok === l.length && recebidos().length) { NCFG.recebidos = []; await salvarCfg(); }
-    toast(`${ok} nota(s) apagada(s). Ficam só as de ${dmy(corte)} em diante.`);
+    // 18/12/2026: o confirm() logo depois do download voltava como Cancelar no Chrome ("Nada apagado").
+    // Agora aparece um botão vermelho na própria página para apagar.
+    PAGAS_PRONTAS = { l, corte, fotos: Object.keys(fotos).length };
+    toast(`Arquivo baixado (${l.length} notas). Agora toque em "🗑️ Apagar as ${l.length} notas agora".`);
   } catch (e) { toast(e.message); } finally { bt.disabled = false; bt.textContent = txt; showSec('notas'); }
 }
 async function zerarAte(bt) {
