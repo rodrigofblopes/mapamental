@@ -168,7 +168,7 @@ function abaReembolso(b) {
       el('button', { onclick: () => { if (!confirm(`Apagar o recebimento de ${BRL(r.valor)} de ${dmy(r.data)}?`)) return; NCFG.recebidos = rcb.filter((x) => x.id !== r.id); salvarCfg(); showSec('notas'); } }, 'Apagar'))),
     pa && pa.quita.length ? el('button', { class: 'pri', onclick: (ev) => abaterRecebidos(ev.currentTarget) }, `✅ Abater os ${BRL(somaRec())} das mais antigas: quita ${pa.quita.length} nota(s) de ${ddmm(pa.quita[0].data)} a ${ddmm(pa.quita[pa.quita.length - 1].data)}`) : null,
     el('button', { class: pa && pa.quita.length ? '' : 'pri', onclick: () => formAbater() }, '💵 Recebi um valor: abater das mais antigas'),
-    todasNotas().some((n) => !n.pendente && n.data && n.data < '2026-12-17') ? el('button', { onclick: (ev) => fecharPagas(ev.currentTarget) }, '📦 Notas pagas: baixar para o Visão e apagar daqui') : null));
+    todasNotas().some((n) => !n.pendente && n.data && n.data < '2026-12-14') ? el('button', { onclick: (ev) => fecharPagas(ev.currentTarget) }, '📦 Notas pagas: baixar para o Visão e apagar daqui') : null));
   const grupo = (titulo, lista, acoes) => {
     b.append(el('h4', {}, `${titulo} (${lista.length})`)); if (!lista.length) { b.append(el('div', { class: 'empty' }, 'Nada aqui.')); return; }
     const chave = (n) => `${n.empresa || 'Sem empresa'} · ${obraDe(n)}`;
@@ -185,12 +185,13 @@ function abaReembolso(b) {
 // Zerar (17/12/2026, Rodrigo: "elas foram pagas, vamos zerar e deixar apenas as notas do dia 17/12/26 em diante"):
 // toda nota do meu bolso "A pedir" com data ANTES do corte passa para "Já recebi" (hoje). Nada é apagado.
 // O recebido por conta também zera, porque pertencia a essas notas já quitadas.
-/* Notas pagas (17/12/2026, Rodrigo: "apagar as notas que já foram pagas, deixar só a partir de 17/12/26, que agora será um novo
+/* Corte mudou para 14/12/2026 em 18/12 (Rodrigo: "deixar as notas do dia 14/12/26 em diante"; as antigas já foram para o Visão pelo backup do Drive).
+   Notas pagas (17/12/2026, Rodrigo: "apagar as notas que já foram pagas, deixar só a partir de 17/12/26, que agora será um novo
    controle; enviar as pagas para a aba Notas do Visão"). Primeiro baixa UM arquivo com as notas e as fotos (o Visão importa pela
    pasta da obra), e só depois de baixado pergunta se apaga. Sem o arquivo baixado, nada é apagado. */
 const b64 = (blob) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => no(r.error); r.readAsDataURL(blob); });
 async function fecharPagas(bt) {
-  const r = prompt('Notas com data ANTES de (dd/mm/aaaa) vão para o Visão e saem daqui:', '17/12/2026'); if (r == null) return;
+  const r = prompt('Notas com data ANTES de (dd/mm/aaaa) vão para o Visão e saem daqui:', '14/12/2026'); if (r == null) return;
   const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(r.trim()); if (!m) { toast('Data inválida. Use dd/mm/aaaa'); return; }
   const corte = `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
   const l = (NOTAS || []).filter((n) => n.data && n.data < corte), fica = todasNotas().length - l.length;
