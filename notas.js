@@ -169,7 +169,8 @@ function abaReembolso(b) {
     pa && pa.quita.length ? el('button', { class: 'pri', onclick: (ev) => abaterRecebidos(ev.currentTarget) }, `✅ Abater os ${BRL(somaRec())} das mais antigas: quita ${pa.quita.length} nota(s) de ${ddmm(pa.quita[0].data)} a ${ddmm(pa.quita[pa.quita.length - 1].data)}`) : null,
     el('button', { class: pa && pa.quita.length ? '' : 'pri', onclick: () => formAbater() }, '💵 Recebi um valor: abater das mais antigas'),
     todasNotas().some((n) => !n.pendente && n.data && n.data < '2026-12-14') ? el('button', { onclick: (ev) => fecharPagas(ev.currentTarget) }, '📦 Notas pagas: baixar para o Visão e apagar daqui') : null,
-    PAGAS_PRONTAS ? el('button', { class: 'pri', style: 'background:#b3261e;color:#fff', onclick: (ev) => apagarPagas(ev.currentTarget) }, `🗑️ Apagar as ${PAGAS_PRONTAS.l.length} notas agora (antes de ${dmy(PAGAS_PRONTAS.corte)}; o arquivo já foi baixado)`) : null));
+    PAGAS_PRONTAS ? el('button', { class: 'pri', style: 'background:#b3261e;color:#fff', onclick: (ev) => apagarPagas(ev.currentTarget) }, `🗑️ Apagar as ${PAGAS_PRONTAS.l.length} notas agora (antes de ${dmy(PAGAS_PRONTAS.corte)}; o arquivo já foi baixado)`) : null,
+    PAGAS_PRONTAS && PAGAS_PRONTAS.erro ? el('div', { class: 'empty', style: 'color:#ff8a80' }, 'Último erro ao apagar: ' + PAGAS_PRONTAS.erro) : null));
   const grupo = (titulo, lista, acoes) => {
     b.append(el('h4', {}, `${titulo} (${lista.length})`)); if (!lista.length) { b.append(el('div', { class: 'empty' }, 'Nada aqui.')); return; }
     const chave = (n) => `${n.empresa || 'Sem empresa'} · ${obraDe(n)}`;
@@ -193,11 +194,19 @@ function abaReembolso(b) {
 const b64 = (blob) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => no(r.error); r.readAsDataURL(blob); });
 let PAGAS_PRONTAS = null;
 async function apagarPagas(bt) {
-  const { l, corte } = PAGAS_PRONTAS; bt.disabled = true; let ok = 0;
-  for (const n of l) { bt.textContent = `Apagando… ${ok + 1}/${l.length}`; try { await nApi('DELETE', '?id=' + encodeURIComponent(n.id)); NOTAS = NOTAS.filter((x) => x.id !== n.id); ok++; } catch (e) { toast('Parou: ' + e.message); break; } }
-  if (ok === l.length && recebidos().length) { NCFG.recebidos = []; await salvarCfg(); }
-  PAGAS_PRONTAS = null;
-  toast(`${ok} nota(s) apagada(s). Ficam só as de ${dmy(corte)} em diante.`); showSec('notas');
+  // 18/12/2026: tenta 3 vezes cada nota, segue para a próxima se falhar e mostra o erro na página; o que sobrar continua no botão.
+  const { l, corte } = PAGAS_PRONTAS; bt.disabled = true; let ok = 0; const falhas = []; let erro = '';
+  for (const n of l) {
+    bt.textContent = `Apagando… ${ok + falhas.length + 1}/${l.length}`; let feito = false;
+    for (let t = 0; t < 3 && !feito; t++) {
+      try { await nApi('DELETE', '?id=' + encodeURIComponent(n.id)); feito = true; }
+      catch (e) { if (e.status === 404) feito = true; else { erro = e.message; await new Promise((r) => setTimeout(r, 1500)); } }
+    }
+    if (feito) { NOTAS = NOTAS.filter((x) => x.id !== n.id); ok++; } else falhas.push(n);
+  }
+  if (!falhas.length && recebidos().length) { NCFG.recebidos = []; await salvarCfg(); }
+  PAGAS_PRONTAS = falhas.length ? { l: falhas, corte, erro } : null;
+  toast(falhas.length ? `${ok} apagada(s); ${falhas.length} não saíram (${erro}). Toque de novo no botão vermelho.` : `${ok} nota(s) apagada(s). Ficam só as de ${dmy(corte)} em diante.`); showSec('notas');
 }
 async function fecharPagas(bt) {
   const r = prompt('Notas com data ANTES de (dd/mm/aaaa) vão para o Visão e saem daqui:', '14/12/2026'); if (r == null) return;
