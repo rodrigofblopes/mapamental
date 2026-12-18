@@ -167,7 +167,8 @@ function abaReembolso(b) {
     ...rcb.map((r) => el('div', { class: 'item nLinha' }, el('span', { class: 'nIc' }, '💵'), el('span', { style: 'flex:1' }, `${dmy(r.data)} · ${BRL(r.valor)}${r.obs ? ' · ' + r.obs : ''}`),
       el('button', { onclick: () => { if (!confirm(`Apagar o recebimento de ${BRL(r.valor)} de ${dmy(r.data)}?`)) return; NCFG.recebidos = rcb.filter((x) => x.id !== r.id); salvarCfg(); showSec('notas'); } }, 'Apagar'))),
     pa && pa.quita.length ? el('button', { class: 'pri', onclick: (ev) => abaterRecebidos(ev.currentTarget) }, `✅ Abater os ${BRL(somaRec())} das mais antigas: quita ${pa.quita.length} nota(s) de ${ddmm(pa.quita[0].data)} a ${ddmm(pa.quita[pa.quita.length - 1].data)}`) : null,
-    el('button', { class: pa && pa.quita.length ? '' : 'pri', onclick: () => formAbater() }, '💵 Recebi um valor: abater das mais antigas')));
+    el('button', { class: pa && pa.quita.length ? '' : 'pri', onclick: () => formAbater() }, '💵 Recebi um valor: abater das mais antigas'),
+    ab.length ? el('button', { onclick: (ev) => zerarAte(ev.currentTarget) }, '🧹 Zerar: as notas antes de uma data já foram pagas') : null));
   const grupo = (titulo, lista, acoes) => {
     b.append(el('h4', {}, `${titulo} (${lista.length})`)); if (!lista.length) { b.append(el('div', { class: 'empty' }, 'Nada aqui.')); return; }
     const chave = (n) => `${n.empresa || 'Sem empresa'} · ${obraDe(n)}`;
@@ -180,6 +181,22 @@ function abaReembolso(b) {
   };
   grupo('A pedir', ab, [['📤 PDF', (x, e) => enviarPdf(x, e), 1], ['🖼️ JPG', (x, e) => enviarPdf(x, e, true), 1], ['✅ Já recebi', (x) => marcar(x, 'recebidoEm')]]);
   if (rc.length) grupo('Já recebi', rc.sort((x, y) => y.recebidoEm.localeCompare(x.recebidoEm)).slice(0, 30), [['Voltar para a pedir', (x) => marcar(x, 'recebidoEm', '')], ['📤 PDF', (x, e) => enviarPdf(x, e)]]);
+}
+// Zerar (17/12/2026, Rodrigo: "elas foram pagas, vamos zerar e deixar apenas as notas do dia 17/12/26 em diante"):
+// toda nota do meu bolso "A pedir" com data ANTES do corte passa para "Já recebi" (hoje). Nada é apagado.
+// O recebido por conta também zera, porque pertencia a essas notas já quitadas.
+async function zerarAte(bt) {
+  const r = prompt('Zerar as notas com data ANTES de (dd/mm/aaaa):', '17/12/2026'); if (r == null) return;
+  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(r.trim()); if (!m) { toast('Data inválida. Use dd/mm/aaaa'); return; }
+  const corte = `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  const l = todasNotas().filter((n) => n.pagoPor === 'meu' && !n.pendente && situacao(n) === 'pedir' && n.data < corte), fica = todasNotas().filter((n) => n.pagoPor === 'meu' && !n.pendente && situacao(n) === 'pedir' && n.data >= corte);
+  if (!l.length) { toast(`Nenhuma nota a pedir antes de ${dmy(corte)}`); return; }
+  if (!confirm(`Marcar ${l.length} nota(s) de antes de ${dmy(corte)}, ${BRL(somaN(l))}, como "Já recebi"?${recebidos().length ? `\nO recebido por conta (${BRL(somaRec())}) também zera.` : ''}\nContinuam "A pedir": ${fica.length} nota(s), ${BRL(somaN(fica))}.\nNada é apagado.`)) return;
+  if (bt) { bt.disabled = true; bt.textContent = 'Zerando…'; }
+  const quando = hojeIso(); let ok = 0;
+  for (const n of l) { try { await salvarNota({ ...n, recebidoEm: quando }); ok++; } catch (e) { toast('Não salvou: ' + e.message); break; } }
+  if (ok === l.length && recebidos().length) { NCFG.recebidos = []; salvarCfg(); }
+  toast(`${ok} nota(s) zerada(s). A pedir agora: só de ${dmy(corte)} em diante.`); showSec('notas');
 }
 async function marcar(l, campo, val) {
   const v = val === undefined ? hojeIso() : val; let ok = 0;
