@@ -168,7 +168,7 @@ function abaReembolso(b) {
       el('button', { onclick: () => { if (!confirm(`Apagar o recebimento de ${BRL(r.valor)} de ${dmy(r.data)}?`)) return; NCFG.recebidos = rcb.filter((x) => x.id !== r.id); salvarCfg(); showSec('notas'); } }, 'Apagar'))),
     pa && pa.quita.length ? el('button', { class: 'pri', onclick: (ev) => abaterRecebidos(ev.currentTarget) }, `✅ Abater os ${BRL(somaRec())} das mais antigas: quita ${pa.quita.length} nota(s) de ${ddmm(pa.quita[0].data)} a ${ddmm(pa.quita[pa.quita.length - 1].data)}`) : null,
     el('button', { class: pa && pa.quita.length ? '' : 'pri', onclick: () => formAbater() }, '💵 Recebi um valor: abater das mais antigas'),
-    ab.length ? el('button', { onclick: (ev) => zerarAte(ev.currentTarget) }, '🧹 Zerar: as notas antes de uma data já foram pagas') : null));
+    todasNotas().some((n) => !n.pendente && n.data && n.data < '2026-12-17') ? el('button', { onclick: (ev) => fecharPagas(ev.currentTarget) }, '📦 Notas pagas: baixar para o Visão e apagar daqui') : null));
   const grupo = (titulo, lista, acoes) => {
     b.append(el('h4', {}, `${titulo} (${lista.length})`)); if (!lista.length) { b.append(el('div', { class: 'empty' }, 'Nada aqui.')); return; }
     const chave = (n) => `${n.empresa || 'Sem empresa'} · ${obraDe(n)}`;
@@ -185,6 +185,37 @@ function abaReembolso(b) {
 // Zerar (17/12/2026, Rodrigo: "elas foram pagas, vamos zerar e deixar apenas as notas do dia 17/12/26 em diante"):
 // toda nota do meu bolso "A pedir" com data ANTES do corte passa para "Já recebi" (hoje). Nada é apagado.
 // O recebido por conta também zera, porque pertencia a essas notas já quitadas.
+/* Notas pagas (17/12/2026, Rodrigo: "apagar as notas que já foram pagas, deixar só a partir de 17/12/26, que agora será um novo
+   controle; enviar as pagas para a aba Notas do Visão"). Primeiro baixa UM arquivo com as notas e as fotos (o Visão importa pela
+   pasta da obra), e só depois de baixado pergunta se apaga. Sem o arquivo baixado, nada é apagado. */
+const b64 = (blob) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => no(r.error); r.readAsDataURL(blob); });
+async function fecharPagas(bt) {
+  const r = prompt('Notas com data ANTES de (dd/mm/aaaa) vão para o Visão e saem daqui:', '17/12/2026'); if (r == null) return;
+  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(r.trim()); if (!m) { toast('Data inválida. Use dd/mm/aaaa'); return; }
+  const corte = `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  const l = (NOTAS || []).filter((n) => n.data && n.data < corte), fica = todasNotas().length - l.length;
+  if (!l.length) { toast(`Nenhuma nota antes de ${dmy(corte)}`); return; }
+  if (!confirm(`${l.length} nota(s) de antes de ${dmy(corte)}, ${BRL(somaN(l))}.\n1) Baixar um arquivo com elas e as fotos (para o Visão).\n2) Depois, perguntar se apaga daqui.\nFicam ${fica} nota(s).`)) return;
+  const txt = bt.textContent; bt.disabled = true;
+  try {
+    const fotos = {}; let i = 0;
+    for (const n of l) for (const f of n.fotos || []) {
+      bt.textContent = `Baixando fotos… ${++i}`;
+      const rf = await fetch('/api/notas?foto=' + encodeURIComponent(f.id), { headers: { 'x-senha': SENHA } }); if (!rf.ok) throw new Error('Não consegui baixar a foto de ' + (n.fornecedor || dmy(n.data)));
+      const bl = await rf.blob(); fotos[f.id] = { tipo: bl.type || f.tipo, base64: await b64(bl) };
+    }
+    const arq = { fonte: 'Produtividade · Notas e Reembolso', gerado: new Date().toISOString(), antesDe: corte, notas: l, fotos };
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(arq)], { type: 'application/json' }));
+    a.download = `notas-pagas-ate-${corte}.json`; document.body.append(a); a.click(); a.remove();
+    bt.textContent = txt; bt.disabled = false;
+    await new Promise((ok) => setTimeout(ok, 1200));
+    if (!confirm(`Arquivo "notas-pagas-ate-${corte}.json" baixado (${l.length} notas, ${Object.keys(fotos).length} fotos).\nConfira que ele está nos Downloads.\n\nApagar agora as ${l.length} notas daqui? Não dá para desfazer aqui; o arquivo guarda tudo.`)) { toast('Nada apagado. O arquivo ficou baixado.'); return; }
+    bt.disabled = true; let ok = 0;
+    for (const n of l) { bt.textContent = `Apagando… ${ok + 1}/${l.length}`; try { await nApi('DELETE', '?id=' + encodeURIComponent(n.id)); NOTAS = NOTAS.filter((x) => x.id !== n.id); ok++; } catch (e) { toast('Parou: ' + e.message); break; } }
+    if (ok === l.length && recebidos().length) { NCFG.recebidos = []; await salvarCfg(); }
+    toast(`${ok} nota(s) apagada(s). Ficam só as de ${dmy(corte)} em diante.`);
+  } catch (e) { toast(e.message); } finally { bt.disabled = false; bt.textContent = txt; showSec('notas'); }
+}
 async function zerarAte(bt) {
   const r = prompt('Zerar as notas com data ANTES de (dd/mm/aaaa):', '17/12/2026'); if (r == null) return;
   const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(r.trim()); if (!m) { toast('Data inválida. Use dd/mm/aaaa'); return; }
