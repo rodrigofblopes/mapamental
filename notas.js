@@ -143,6 +143,7 @@ function abaLista(b) {
   const doMes = daObraSel(noMes(todasNotas())), meu = doMes.filter((n) => n.pagoPor === 'meu'), emp = doMes.filter((n) => n.pagoPor === 'empresa'), rec = daObraSel(todasNotas()).filter((n) => ['pedir', 'pedido'].includes(situacao(n)));
   b.append(el('div', { class: 'kpis' }, kpi('Do meu bolso', BRL(somaN(meu)), meu.length ? 'warn' : ''), kpi('Empresa pagou', BRL(somaN(emp))), kpi('Falta me pagarem', BRL(notasObra ? somaN(rec) : falta(rec)), rec.length ? 'bad' : 'ok')));
   if (!notasObra && somaRec()) b.append(el('small', { class: 'nRecNota' }, `Já descontado o recebido por conta: ${BRL(somaRec())}.`));
+  btnApagarAntigas(b);
   const bus = el('input', { id: 'nBusca', placeholder: 'Buscar por fornecedor, item, valor…', value: notasBusca, oninput: (e) => { notasBusca = e.target.value; pinta(); } });
   const caixa = el('div', {}); let visiveis = [];
   const quem = el('select', { class: 'nQuemSel', 'aria-label': 'Quais notas' }, el('option', { value: 'todas' }, 'Tudo, separado'), el('option', { value: 'meu' }, 'Só o que eu paguei'), el('option', { value: 'empresa' }, 'Só o que a empresa pagou'));
@@ -156,6 +157,7 @@ function abaLista(b) {
 function abaReembolso(b) {
   const l = todasNotas().filter((n) => n.pagoPor === 'meu' && !n.pendente), ab = l.filter((n) => situacao(n) === 'pedir'), rc = l.filter((n) => situacao(n) === 'recebido');
   avisoReembolso(b, false);
+  btnApagarAntigas(b);
   const rcb = recebidos();
   b.append(el('div', { class: 'kpis' }, kpi('A pedir', BRL(somaN(ab)), ab.length ? 'bad' : 'ok'), ...(rcb.length ? [kpi('Recebido por conta', '− ' + BRL(somaRec()), 'ok'), kpi('Falta receber', BRL(falta(ab)), falta(ab) ? 'bad' : 'ok')] : [kpi('Já recebi', BRL(somaN(rc)), 'ok')])));
   // 01/12/2026: um botão só, no topo, para mandar o pedido de reembolso de tudo o que está a pedir (mais nova primeiro, com o recebido descontado)
@@ -193,6 +195,17 @@ function abaReembolso(b) {
    pasta da obra), e só depois de baixado pergunta se apaga. Sem o arquivo baixado, nada é apagado. */
 const b64 = (blob) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => no(r.error); r.readAsDataURL(blob); });
 let PAGAS_PRONTAS = null;
+/* 18/12/2026 (Rodrigo: "apague, deixe só do dia 14 em diante"): as notas antes de 14/12/2026 já estão no Visão e no arquivo
+   notas-pagas-ate-2026-12-14.json. Botão direto, sem janelinha: o 1º toque pede confirmação, o 2º apaga. */
+const CORTE_VISAO = '2026-12-14';
+function btnApagarAntigas(b) {
+  const l = (NOTAS || []).filter((n) => n.data && n.data < CORTE_VISAO); if (!l.length) return;
+  const bt = el('button', { class: 'pri', style: 'background:#b3261e;color:#fff;margin:8px 0', onclick: () => {
+    if (!bt.dataset.ok) { bt.dataset.ok = '1'; bt.textContent = `⚠️ Toque de novo para apagar as ${l.length} notas (já estão no Visão)`; return; }
+    PAGAS_PRONTAS = { l, corte: CORTE_VISAO }; apagarPagas(bt);
+  } }, `🗑️ Apagar as ${l.length} notas de antes de ${dmy(CORTE_VISAO)} (já estão no Visão)`);
+  b.append(bt);
+}
 async function apagarPagas(bt) {
   // 18/12/2026: tenta 3 vezes cada nota, segue para a próxima se falhar e mostra o erro na página; o que sobrar continua no botão.
   const { l, corte } = PAGAS_PRONTAS; bt.disabled = true; let ok = 0; const falhas = []; let erro = '';
